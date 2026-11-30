@@ -1,0 +1,696 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<title>間歇計時器</title>
+<style>
+  /* ===== 色彩變數：由 JS 依主題改寫 ===== */
+  :root {
+    --bg: #ffffff;      /* 背景色 */
+    --fg: #1a1a1a;      /* 字體色 */
+    --work: #e4572e;    /* 運動階段強調色 */
+    --rest: #2a9d8f;    /* 休息階段強調色 */
+    --accent: var(--fg);/* 目前階段使用的強調色 */
+    --muted: color-mix(in srgb, var(--fg) 45%, var(--bg));
+    --line: color-mix(in srgb, var(--fg) 15%, var(--bg));
+  }
+  /* 依目前階段切換強調色（body 的 data-phase 由 JS 設定） */
+  body[data-phase="work"] { --accent: var(--work); }
+  body[data-phase="rest"],
+  body[data-phase="long"] { --accent: var(--rest); }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { background: var(--bg); color: var(--fg); }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Noto Sans TC", "PingFang TC", "Helvetica Neue", Arial, sans-serif;
+    min-height: 100dvh;
+    display: flex; flex-direction: column; align-items: center;
+    padding: env(safe-area-inset-top) 20px env(safe-area-inset-bottom);
+    transition: background .3s, color .3s;
+    -webkit-tap-highlight-color: transparent;
+  }
+  main { width: 100%; max-width: 460px; flex: 1; }
+
+  header { width: 100%; max-width: 460px; padding: 20px 0 0; font-size: .85rem; letter-spacing: .2em; color: var(--muted); }
+
+  /* ===== 計時顯示區 ===== */
+  #timer { text-align: center; padding: 48px 0 40px; }
+  #phase { font-size: 1rem; letter-spacing: .3em; color: var(--accent); min-height: 1.5em; transition: color .3s; }
+  #time {
+    font-size: clamp(4.5rem, 24vw, 8.5rem);
+    font-weight: 200;
+    font-variant-numeric: tabular-nums;   /* 數字等寬，倒數時不會跳動 */
+    line-height: 1.1; margin: 12px 0 8px;
+    color: var(--accent); transition: color .3s;
+  }
+  #setInfo { font-size: .95rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .bar { height: 3px; background: var(--line); margin: 28px 0 10px; border-radius: 2px; overflow: hidden; }
+  #barFill { height: 100%; width: 0; background: var(--accent); transition: background .3s; }
+  #total { font-size: .8rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+  /* ===== 按鈕 ===== */
+  .controls { display: flex; gap: 12px; justify-content: center; margin-top: 36px; }
+  button, .btn {
+    font: inherit; font-size: .95rem; color: var(--fg); background: transparent;
+    border: 1px solid var(--line); border-radius: 999px; padding: 12px 22px; cursor: pointer;
+  }
+  button:active { opacity: .6; }
+  .primary { background: var(--fg); color: var(--bg); border-color: var(--fg); min-width: 110px; }
+
+  /* ===== 區塊標題 ===== */
+  section.block { padding: 24px 0; border-top: 1px solid var(--line); }
+  h2, summary { font-size: .8rem; font-weight: 400; letter-spacing: .2em; color: var(--muted); }
+  summary { cursor: pointer; list-style: none; padding: 24px 0; }
+  summary::-webkit-details-marker { display: none; }
+  summary::after { content: " +"; }
+  details[open] summary::after { content: " −"; }
+  details { border-top: 1px solid var(--line); }
+  details > div { padding-bottom: 24px; }
+
+  /* ===== 計時組合 / 主題的小標籤 ===== */
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+  .chip { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; font-size: .9rem; }
+  .chip.active { border-color: var(--fg); }
+  .chip .del { border: none; padding: 0 0 0 4px; color: var(--muted); font-size: 1rem; line-height: 1; }
+  .swatch { width: 14px; height: 14px; border-radius: 50%; border: 1px solid var(--line); }
+
+  /* ===== 設定表單 ===== */
+  .row { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; font-size: .95rem; }
+  .row .hint { font-size: .75rem; color: var(--muted); display: block; }
+  .inputs { display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: .85rem; }
+  input[type=number], input[type=text] {
+    font: inherit; color: var(--fg); background: transparent;
+    border: none; border-bottom: 1px solid var(--line);
+    width: 3.2em; text-align: center; padding: 4px 0; font-variant-numeric: tabular-nums;
+  }
+  input[type=text] { width: 10em; text-align: right; }
+  input:focus { outline: none; border-color: var(--fg); }
+  input[type=color] { width: 36px; height: 28px; border: 1px solid var(--line); border-radius: 6px; background: none; padding: 2px; cursor: pointer; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+  .msg { font-size: .8rem; color: var(--muted); margin-top: 10px; min-height: 1.2em; }
+
+  /* ===== 贊助區塊：低調 ===== */
+  footer { padding: 40px 0 32px; text-align: center; }
+  #coffee {
+    font-size: .8rem; color: var(--muted); text-decoration: none;
+    border: 1px solid var(--line); border-radius: 999px; padding: 8px 16px; display: inline-block;
+  }
+  #coffee:hover { color: var(--fg); }
+</style>
+</head>
+<body data-phase="prep">
+
+<header>INTERVAL</header>
+
+<main>
+  <!-- 計時顯示 -->
+  <section id="timer">
+    <div id="phase">準備</div>
+    <div id="time">00:00</div>
+    <div id="setInfo">共 0 組</div>
+    <div class="bar"><div id="barFill"></div></div>
+    <div id="total">總剩餘 00:00</div>
+    <div class="controls">
+      <button id="btnReset">重設</button>
+      <button id="btnStart" class="primary">開始</button>
+      <button id="btnSkip">跳過</button>
+    </div>
+  </section>
+
+  <!-- 預設 + 自訂計時組合 -->
+  <section class="block">
+    <h2>計時組合</h2>
+    <div id="presets" class="chips"></div>
+  </section>
+
+  <!-- 時間設定 -->
+  <details id="settingsBox">
+    <summary>時間設定</summary>
+    <div>
+      <div class="row"><span>名稱</span><input type="text" id="f_name" maxlength="20" placeholder="例如：晨間訓練"></div>
+      <div class="row"><span>準備時間</span><span class="inputs"><input type="number" id="f_prep_m" min="0">分<input type="number" id="f_prep_s" min="0" max="59">秒</span></div>
+      <div class="row"><span>運動時間</span><span class="inputs"><input type="number" id="f_work_m" min="0">分<input type="number" id="f_work_s" min="0" max="59">秒</span></div>
+      <div class="row"><span>休息時間</span><span class="inputs"><input type="number" id="f_rest_m" min="0">分<input type="number" id="f_rest_s" min="0" max="59">秒</span></div>
+      <div class="row"><span>組數</span><span class="inputs"><input type="number" id="f_sets" min="1">組</span></div>
+      <div class="row"><span>長休息<span class="hint">設 0 表示不使用</span></span><span class="inputs"><input type="number" id="f_long_m" min="0">分<input type="number" id="f_long_s" min="0" max="59">秒</span></div>
+      <div class="row"><span>長休息間隔</span><span class="inputs">每<input type="number" id="f_every" min="0">組</span></div>
+      <div class="actions">
+        <button id="btnApply" class="primary">套用</button>
+        <button id="btnSave">儲存為自訂</button>
+        <button id="btnSaveNew" hidden>另存新組合</button>
+      </div>
+      <div class="msg" id="formMsg"></div>
+    </div>
+  </details>
+
+  <!-- 外觀設定 -->
+  <details>
+    <summary>外觀</summary>
+    <div>
+      <div id="themes" class="chips"></div>
+      <div class="row" style="margin-top:12px"><span>背景色</span><input type="color" id="c_bg"></div>
+      <div class="row"><span>字體色</span><input type="color" id="c_fg"></div>
+      <div class="row"><span>運動強調色</span><input type="color" id="c_work"></div>
+      <div class="row"><span>休息強調色</span><input type="color" id="c_rest"></div>
+    </div>
+  </details>
+
+  <!-- 備份：匯出／匯入自訂組合與主題 -->
+  <details>
+    <summary>備份</summary>
+    <div>
+      <p class="msg" style="margin:0 0 4px">把自訂組合和外觀存成檔案，換手機或資料被清除時可以匯入還原。</p>
+      <div class="actions">
+        <button id="btnExport">匯出備份</button>
+        <button id="btnImport">匯入備份</button>
+        <!-- 隱藏的檔案選擇器，由「匯入備份」按鈕觸發 -->
+        <input type="file" id="fileImport" accept=".json,application/json" hidden>
+      </div>
+      <div class="msg" id="backupMsg"></div>
+    </div>
+  </details>
+</main>
+
+<!-- 贊助 -->
+<footer>
+  <a id="coffee" target="_blank" rel="noopener">請我喝杯咖啡 ☕</a>
+</footer>
+
+<script>
+/* =========================================================
+   基本設定：贊助連結（要換平台時改這一行即可）
+   ========================================================= */
+const COFFEE_URL = 'https://portaly.cc/LuminaJourney/support'; // Portaly 贊助頁
+
+/* ===== 內建計時組合（時間單位：秒） ===== */
+const PRESETS = [
+  { id: 'pomodoro', name: '蕃茄鐘',     workLabel: '專注', prep: 0,  work: 1500, rest: 300, sets: 4,  longRest: 900, longEvery: 4 },
+  { id: 'tabata',   name: 'Tabata',     prep: 10, work: 20,   rest: 10,  sets: 8,  longRest: 0,   longEvery: 0 },
+  { id: 'hiit',     name: 'HIIT 40/20', prep: 10, work: 40,   rest: 20,  sets: 10, longRest: 0,   longEvery: 0 },
+  { id: 'emom',     name: 'EMOM',       prep: 10, work: 60,   rest: 0,   sets: 10, longRest: 0,   longEvery: 0 },
+];
+
+/* ===== 內建色彩主題 ===== */
+const THEMES = [
+  { name: '純白',   bg: '#ffffff', fg: '#1a1a1a', work: '#e4572e', rest: '#2a9d8f' },
+  { name: '深夜黑', bg: '#121212', fg: '#eaeaea', work: '#ff6b5a', rest: '#5ec4b6' },
+  { name: '奶茶米', bg: '#f3ece2', fg: '#4a3b2f', work: '#c0603a', rest: '#7a9a6a' },
+  { name: '薄荷綠', bg: '#e6f4ef', fg: '#1f3b34', work: '#e07a5f', rest: '#2f8f7a' },
+  { name: '高對比', bg: '#000000', fg: '#ffffff', work: '#ffe600', rest: '#00e5ff' },
+];
+
+/* ===== 各階段顯示名稱 ===== */
+const LABELS = { prep: '準備', work: '運動', rest: '休息', long: '長休息', done: '完成' };
+
+/* ===== localStorage 工具（包 try/catch，避免無痕模式等情況出錯） ===== */
+const store = {
+  get(key, fallback) {
+    try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; }
+    catch { return fallback; }
+  },
+  set(key, value) {
+    try { localStorage.setItem(key, JSON.stringify(value)); } catch {}
+  },
+};
+
+const $ = (id) => document.getElementById(id);
+
+/* ===== 狀態 ===== */
+let customs   = store.get('it.customs', []);            // 自訂組合清單
+let config    = store.get('it.current', PRESETS[1]);    // 目前使用的組合（預設 Tabata）
+let editingId = customs.some(c => c.id === config.id) ? config.id : null; // 正在編輯的自訂組合 id
+let phases = [];        // 依設定展開的階段清單
+let idx = 0;            // 目前在第幾個階段
+let remaining = 0;      // 目前階段剩餘毫秒
+let endAt = 0;          // 目前階段預計結束的時間戳（用來避免計時漂移）
+let running = false;
+let tickId = null;
+let lastBeepSec = null; // 避免同一秒重複嗶聲
+
+/* =========================================================
+   計時邏輯
+   ========================================================= */
+
+/** 把設定展開成一連串階段，例如：準備 → 運動 → 休息 → 運動 → … */
+function buildPhases(c) {
+  const list = [];
+  if (c.prep > 0) list.push({ type: 'prep', dur: c.prep, set: 0 });
+  for (let i = 1; i <= c.sets; i++) {
+    if (c.work > 0) list.push({ type: 'work', dur: c.work, set: i });
+    const isLong = c.longRest > 0 && c.longEvery > 0 && i % c.longEvery === 0;
+    if (isLong) list.push({ type: 'long', dur: c.longRest, set: i });         // 每 N 組長休息
+    else if (i < c.sets && c.rest > 0) list.push({ type: 'rest', dur: c.rest, set: i }); // 最後一組後不休息
+  }
+  return list;
+}
+
+/** 回到第一個階段 */
+function reset() {
+  stopTicking();
+  phases = buildPhases(config);
+  idx = 0;
+  remaining = phases.length ? phases[0].dur * 1000 : 0;
+  lastBeepSec = null;
+  render();
+}
+
+function start() {
+  if (!phases.length) return;
+  ensureAudio();                       // 必須在使用者點擊時建立音效，iOS 才會出聲
+  if (idx >= phases.length) reset();   // 已完成就從頭開始
+  const isFreshPhase = remaining === phases[idx].dur * 1000;
+  running = true;
+  endAt = Date.now() + remaining;
+  tickId = setInterval(tick, 100);
+  requestWakeLock();
+  if (isFreshPhase) phaseSound(phases[idx].type);
+  render();
+}
+
+function pause() {
+  remaining = Math.max(0, endAt - Date.now());
+  stopTicking();
+  render();
+}
+
+function stopTicking() {
+  running = false;
+  clearInterval(tickId);
+  tickId = null;
+  releaseWakeLock();
+}
+
+/** 每 100ms 執行一次：用「結束時間 − 現在」計算剩餘，就算分頁在背景也不會越跑越慢 */
+function tick() {
+  const now = Date.now();
+  // 若分頁在背景太久，可能一次跨過好幾個階段，用 while 補齊
+  while (running && now >= endAt) {
+    idx++;
+    lastBeepSec = null;
+    if (idx >= phases.length) { finish(); return; }
+    endAt += phases[idx].dur * 1000;
+    phaseSound(phases[idx].type);
+  }
+  remaining = endAt - now;
+
+  // 最後 3 秒倒數嗶聲
+  const sec = Math.ceil(remaining / 1000);
+  if (sec >= 1 && sec <= 3 && sec !== lastBeepSec) {
+    lastBeepSec = sec;
+    beep(880, 0.08);
+  }
+  render();
+}
+
+/** 跳過目前階段 */
+function skip() {
+  if (idx >= phases.length) return;
+  idx++;
+  lastBeepSec = null;
+  if (idx >= phases.length) { finish(); return; }
+  remaining = phases[idx].dur * 1000;
+  if (running) { endAt = Date.now() + remaining; phaseSound(phases[idx].type); }
+  render();
+}
+
+function finish() {
+  stopTicking();
+  idx = phases.length;
+  remaining = 0;
+  doneSound();
+  render();
+}
+
+/* =========================================================
+   畫面更新
+   ========================================================= */
+
+/** 秒數轉成 mm:ss（超過一小時顯示 h:mm:ss） */
+function fmt(totalSec) {
+  totalSec = Math.max(0, Math.ceil(totalSec));
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  const mm = String(m).padStart(2, '0'), ss = String(s).padStart(2, '0');
+  return h ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+function render() {
+  const done = idx >= phases.length;
+  const p = done ? null : phases[idx];
+  const type = done ? 'done' : p.type;
+
+  document.body.dataset.phase = type;
+  $('phase').textContent = type === 'work' && config.workLabel ? config.workLabel : LABELS[type];
+  $('time').textContent = fmt(remaining / 1000);
+
+  // 組數資訊
+  if (done) $('setInfo').textContent = `共完成 ${config.sets} 組`;
+  else if (p.set === 0) $('setInfo').textContent = `共 ${config.sets} 組`;
+  else $('setInfo').textContent = `第 ${p.set} / ${config.sets} 組`;
+
+  // 進度條：目前階段已經過的比例
+  const ratio = done ? 1 : 1 - remaining / (p.dur * 1000);
+  $('barFill').style.width = (ratio * 100).toFixed(2) + '%';
+
+  // 總剩餘時間 = 目前剩餘 + 之後所有階段
+  let rest = remaining / 1000;
+  for (let i = idx + 1; i < phases.length; i++) rest += phases[i].dur;
+  $('total').textContent = `總剩餘 ${fmt(rest)}`;
+
+  // 開始 / 暫停 / 繼續 按鈕文字
+  const atStart = idx === 0 && phases.length && remaining === phases[0].dur * 1000;
+  $('btnStart').textContent = running ? '暫停' : (atStart || done ? '開始' : '繼續');
+
+  document.title = running ? `${fmt(remaining / 1000)} · ${$('phase').textContent}` : '間歇計時器';
+}
+
+/* =========================================================
+   提示音（Web Audio API 即時產生，不需要音檔）
+   ========================================================= */
+let audioCtx = null;
+
+function ensureAudio() {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+}
+
+/** 發出一聲：freq 頻率(Hz)、dur 長度(秒)、delay 延遲(秒) */
+function beep(freq, dur, delay = 0) {
+  if (!audioCtx) return;
+  const t = audioCtx.currentTime + delay;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = 'sine';
+  osc.frequency.value = freq;
+  // 淡入淡出，避免「啪」的爆音
+  gain.gain.setValueAtTime(0.0001, t);
+  gain.gain.exponentialRampToValueAtTime(0.35, t + 0.01);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  osc.connect(gain).connect(audioCtx.destination);
+  osc.start(t);
+  osc.stop(t + dur + 0.05);
+}
+
+/** 不同階段用不同音高：運動高音、休息低音 */
+function phaseSound(type) {
+  if (type === 'work') { beep(1320, 0.18); beep(1320, 0.3, 0.22); }
+  else if (type === 'rest' || type === 'long') beep(660, 0.5);
+  else beep(880, 0.2);
+}
+
+function doneSound() {
+  [0, 0.25, 0.5].forEach((d, i) => beep(990 + i * 220, 0.22, d));
+}
+
+/* =========================================================
+   螢幕恆亮（Wake Lock API，需在 https 或 localhost 下才有效）
+   ========================================================= */
+let wakeLock = null;
+
+async function requestWakeLock() {
+  try {
+    if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen');
+  } catch { /* 不支援或被拒絕時就略過 */ }
+}
+
+function releaseWakeLock() {
+  if (wakeLock) wakeLock.release().catch(() => {});
+  wakeLock = null;
+}
+
+// 切到別的 App 再回來時，鎖定會被系統解除，這裡重新申請
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && running) requestWakeLock();
+});
+
+/* =========================================================
+   計時組合：內建 + 自訂
+   ========================================================= */
+
+function renderPresets() {
+  const box = $('presets');
+  box.innerHTML = '';
+  [...PRESETS, ...customs].forEach(item => {
+    const isCustom = !PRESETS.includes(item);
+    const chip = document.createElement('button');
+    chip.className = 'chip' + (item.id === config.id ? ' active' : '');
+    const label = document.createElement('span');
+    label.textContent = item.name;           // 用 textContent 避免名稱中的特殊字元被當成 HTML
+    chip.appendChild(label);
+    chip.onclick = () => selectConfig(item, isCustom);
+
+    if (isCustom) {
+      // 自訂組合多一個刪除鈕
+      const del = document.createElement('span');
+      del.className = 'del';
+      del.textContent = '×';
+      del.title = '刪除';
+      del.onclick = (e) => {
+        e.stopPropagation();
+        if (!confirm(`刪除「${item.name}」？`)) return;
+        customs = customs.filter(c => c.id !== item.id);
+        store.set('it.customs', customs);
+        if (editingId === item.id) editingId = null;
+        renderPresets();
+        updateSaveButtons();
+      };
+      chip.appendChild(del);
+    }
+    box.appendChild(chip);
+  });
+}
+
+/** 選擇一個組合：載入到表單並重設計時 */
+function selectConfig(item, isCustom) {
+  config = { ...item };
+  editingId = isCustom ? item.id : null;
+  store.set('it.current', config);
+  fillForm(config);
+  renderPresets();
+  updateSaveButtons();
+  reset();
+}
+
+/* ===== 表單讀寫 ===== */
+function setMS(prefix, sec) {
+  $(prefix + '_m').value = Math.floor(sec / 60);
+  $(prefix + '_s').value = sec % 60;
+}
+function getMS(prefix) {
+  const m = Math.max(0, parseInt($(prefix + '_m').value) || 0);
+  const s = Math.max(0, parseInt($(prefix + '_s').value) || 0);
+  return m * 60 + s;
+}
+
+function fillForm(c) {
+  $('f_name').value = c.name || '';
+  setMS('f_prep', c.prep);
+  setMS('f_work', c.work);
+  setMS('f_rest', c.rest);
+  setMS('f_long', c.longRest);
+  $('f_sets').value = c.sets;
+  $('f_every').value = c.longEvery;
+  $('formMsg').textContent = '';
+}
+
+function readForm() {
+  return {
+    name: $('f_name').value.trim(),
+    prep: getMS('f_prep'),
+    work: getMS('f_work'),
+    rest: getMS('f_rest'),
+    sets: Math.max(1, parseInt($('f_sets').value) || 1),
+    longRest: getMS('f_long'),
+    longEvery: Math.max(0, parseInt($('f_every').value) || 0),
+  };
+}
+
+function validate(c) {
+  if (c.work <= 0) return '運動時間要大於 0';
+  return '';
+}
+
+function updateSaveButtons() {
+  const editing = customs.find(c => c.id === editingId);
+  $('btnSave').textContent = editing ? `更新「${editing.name}」` : '儲存為自訂';
+  $('btnSaveNew').hidden = !editing;
+}
+
+/** 套用：不儲存，只用表單的數值開始計時 */
+$('btnApply').onclick = () => {
+  const c = readForm();
+  const err = validate(c);
+  if (err) { $('formMsg').textContent = err; return; }
+  config = { ...config, ...c, name: c.name || '臨時設定' };
+  if (!editingId) { config.id = 'temp'; delete config.workLabel; }
+  store.set('it.current', config);
+  renderPresets();
+  reset();
+  $('formMsg').textContent = '已套用';
+};
+
+/** 儲存：編輯中的自訂組合就更新，否則新增一筆 */
+function saveCustom(asNew) {
+  const c = readForm();
+  const err = validate(c) || (c.name ? '' : '請先輸入名稱');
+  if (err) { $('formMsg').textContent = err; return; }
+
+  if (editingId && !asNew) {
+    customs = customs.map(x => x.id === editingId ? { ...x, ...c } : x);
+  } else {
+    editingId = 'c' + Date.now();
+    customs.push({ id: editingId, ...c });
+  }
+  store.set('it.customs', customs);
+  config = customs.find(x => x.id === editingId);
+  store.set('it.current', config);
+  renderPresets();
+  updateSaveButtons();
+  reset();
+  $('formMsg').textContent = `已儲存「${c.name}」`;
+}
+$('btnSave').onclick = () => saveCustom(false);
+$('btnSaveNew').onclick = () => saveCustom(true);
+
+/* =========================================================
+   色彩主題
+   ========================================================= */
+let theme = store.get('it.theme', THEMES[0]);
+
+function applyTheme(t) {
+  theme = { ...t };
+  const root = document.documentElement.style;
+  root.setProperty('--bg', t.bg);
+  root.setProperty('--fg', t.fg);
+  root.setProperty('--work', t.work);
+  root.setProperty('--rest', t.rest);
+  document.querySelector('meta[name=theme-color]').content = t.bg; // 手機瀏覽器網址列顏色
+  // 同步色彩選擇器
+  $('c_bg').value = t.bg; $('c_fg').value = t.fg;
+  $('c_work').value = t.work; $('c_rest').value = t.rest;
+  store.set('it.theme', theme);
+  renderThemes();
+}
+
+function renderThemes() {
+  const box = $('themes');
+  box.innerHTML = '';
+  THEMES.forEach(t => {
+    const chip = document.createElement('button');
+    const same = t.bg === theme.bg && t.fg === theme.fg && t.work === theme.work && t.rest === theme.rest;
+    chip.className = 'chip' + (same ? ' active' : '');
+    chip.innerHTML = `<span class="swatch" style="background:${t.bg}"></span>${t.name}`;
+    chip.onclick = () => applyTheme(t);
+    box.appendChild(chip);
+  });
+}
+
+// 色彩選擇器：拖動時即時套用
+[['c_bg', 'bg'], ['c_fg', 'fg'], ['c_work', 'work'], ['c_rest', 'rest']].forEach(([id, key]) => {
+  $(id).addEventListener('input', e => applyTheme({ ...theme, name: '自訂', [key]: e.target.value }));
+});
+
+/* =========================================================
+   備份：匯出／匯入
+   ========================================================= */
+
+/** 匯出：把自訂組合與主題打包成 JSON 檔下載 */
+$('btnExport').onclick = () => {
+  const data = {
+    app: 'interval-timer',   // 用來辨識是不是本工具的備份檔
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    customs,
+    theme,
+  };
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  const today = new Date().toISOString().slice(0, 10);
+  a.href = url;
+  a.download = `interval-timer-backup-${today}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  $('backupMsg').textContent = `已匯出 ${customs.length} 個自訂組合`;
+};
+
+/** 檢查並整理一筆匯入的組合，格式不對就回傳 null */
+function sanitizeItem(x) {
+  if (!x || typeof x !== 'object' || typeof x.name !== 'string' || !x.name.trim()) return null;
+  const num = (v, min = 0) => Math.max(min, Math.floor(Number(v) || 0));
+  const item = {
+    id: typeof x.id === 'string' && x.id ? x.id : 'c' + Date.now() + Math.random().toString(36).slice(2, 6),
+    name: x.name.trim().slice(0, 20),
+    prep: num(x.prep), work: num(x.work), rest: num(x.rest),
+    sets: num(x.sets, 1), longRest: num(x.longRest), longEvery: num(x.longEvery),
+  };
+  return item.work > 0 ? item : null;
+}
+
+/** 檢查顏色字串是否為 #rrggbb */
+const isColor = (c) => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c);
+
+$('btnImport').onclick = () => $('fileImport').click();
+
+/** 匯入：讀取選擇的檔案，合併到現有組合（同 id 覆蓋，新的就新增） */
+$('fileImport').onchange = async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';   // 清空，讓同一個檔案可以再選一次
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    if (data.app !== 'interval-timer' || !Array.isArray(data.customs)) throw new Error('格式不符');
+
+    const items = data.customs.map(sanitizeItem).filter(Boolean);
+    let added = 0, updated = 0;
+    items.forEach(item => {
+      const i = customs.findIndex(c => c.id === item.id);
+      if (i >= 0) { customs[i] = item; updated++; }
+      else { customs.push(item); added++; }
+    });
+    store.set('it.customs', customs);
+
+    // 主題：四個顏色都正確才套用
+    const t = data.theme;
+    if (t && isColor(t.bg) && isColor(t.fg) && isColor(t.work) && isColor(t.rest)) applyTheme(t);
+
+    renderPresets();
+    updateSaveButtons();
+    $('backupMsg').textContent = `匯入完成：新增 ${added} 個、更新 ${updated} 個組合`;
+  } catch {
+    $('backupMsg').textContent = '無法讀取，請確認是本工具匯出的備份檔';
+  }
+};
+
+/* =========================================================
+   按鈕與快捷鍵
+   ========================================================= */
+$('btnStart').onclick = () => (running ? pause() : start());
+$('btnReset').onclick = reset;
+$('btnSkip').onclick = skip;
+
+// 桌機：空白鍵開始/暫停（在輸入框打字時不觸發）
+document.addEventListener('keydown', e => {
+  if (e.code === 'Space' && !['INPUT', 'TEXTAREA'].includes(e.target.tagName)) {
+    e.preventDefault();
+    running ? pause() : start();
+  }
+});
+
+/* =========================================================
+   初始化
+   ========================================================= */
+$('coffee').href = COFFEE_URL;
+applyTheme(theme);
+fillForm(config);
+renderPresets();
+updateSaveButtons();
+reset();
+</script>
+</body>
+</html>
